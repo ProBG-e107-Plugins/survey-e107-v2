@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__."/survey_compat.php";
 require_once(e_HANDLER."form_handler.php");
 e107::plugLan('survey', e_LANGUAGE.'_front');
 
@@ -20,14 +21,16 @@ class myform extends form
 function show_form_question($field)
 {
 	global $sql, $ns, $tell_required,$_res,$survey_class,$error_text;
+	if (!is_array($field)) { return ''; }
+	$ret = '';
 	$fn = $field['field_number'];
 	if($field['field_req'])
 	{
 		$ret.="* ";
 	}
 	$ret .= $field['field_text'];
-	if($tell_required[$fn]){$ret .= "<br /><div style='color:red;'>".LAN_SUR3."</div>";}
-	if($error_text[$fn]){$ret .= "<br /><div style='color:red;'>{$error_text[$fn]}</div>";}
+	if(!empty($tell_required[$fn])){$ret .= "<br /><div style='color:red;'>".LAN_SUR3."</div>";}
+	if(!empty($error_text[$fn])){$ret .= "<br /><div style='color:red;'>{$error_text[$fn]}</div>";}
 	return $ret;
 }
 
@@ -35,27 +38,31 @@ function show_form_field($field)
 {
 	global $sql, $ns, $tp, $tell_required,$_res,$survey_class,$style, $translated_strings;
 
+	if (!is_array($field)) { return ''; }
+	$ret = '';
 	$frm = new myform;
 	$fn = $field['field_number'];
+	$answer = survey_answer_value($_res[$fn] ?? null);
+	$choices = (string) ($field['field_choices'] ?? '');
 	switch($field['field_type'])
 	{
 		case 1:  // text
-			list($size, $maxlength) = explode("~", $field['field_choices']);
-			$ret .= $frm->form_text("results[".$fn."]", $size, $_res[$fn], $maxlength);
+			list($size, $maxlength) = array_pad(explode("~", $choices, 2), 2, 0);
+			$ret .= $frm->form_text("results[".$fn."]", $size, $answer, $maxlength);
 			break;
 			
 		case 2: // textarea
-			list($cols, $rows) = explode("~", $field['field_choices']);  
-      $ret .= e107::getForm()->textarea("results[".$fn."]", $_res[$fn], $cols, $rows);
-			//$ret .= $frm->form_textarea("results[".$fn."]", $cols, $rows, $_res[$fn]);    
+			list($cols, $rows) = array_pad(explode("~", $choices, 2), 2, 0);  
+      $ret .= e107::getForm()->textarea("results[".$fn."]", $answer, $cols, $rows);
+			//$ret .= $frm->form_textarea("results[".$fn."]", $cols, $rows, $answer);    
 			break;
 
 		case 3:  //checkbox
-			$options = explode("~", $field['field_choices']);
-			$checked_vals = unserialize($_res[$fn]);
+			$options = explode("~", $choices);
+			$checked_vals = survey_legacy_array($answer);
 			foreach($checked_vals as $k => $v)
 			{
-				$checked_vals[$k] = trim($v);
+				if (is_string($v)) { $checked_vals[$k] = trim($v); } else { unset($checked_vals[$k]); }
 			}
 			if(deftrue('BOOTSTRAP')) { $ret .='<div class="checkbox">';} 
 			foreach($options as $o)
@@ -72,7 +79,7 @@ function show_form_field($field)
 			break;
 
 		case 4:  //radio
-			$options = explode("~", $field['field_choices']);  
+			$options = explode("~", $choices);  
 			if(deftrue('BOOTSTRAP')) { $ret .='<div class="radio">';}  
 			foreach($options as $o)
 			{
@@ -80,7 +87,7 @@ function show_form_field($field)
 				$o1 = $tp->toHTML($o, false, 'TITLE');
 			  $o1 = $tp->replaceConstants($o1);
 			  $o = $tp->toText($o, false, 'TITLE');
-				$ch = ($_res[$fn] == $o) ? 1 : 0;
+				$ch = ($answer == $o) ? 1 : 0;
 				if(deftrue('BOOTSTRAP')) { $ret .='<label>';	}  
 				$ret .= e107::getForm()->radio("results[".$fn."]", $o, $ch);				
 				$ret .= $o1;  
@@ -90,7 +97,7 @@ function show_form_field($field)
 			if(deftrue('BOOTSTRAP')) { $ret .='</div>';	}
 			break;
 		case 13:  //inline radio
-			$options = explode("~", $field['field_choices']);  
+			$options = explode("~", $choices);  
 			if(deftrue('BOOTSTRAP')) { $ret .='<div class="radio">';} 
 			foreach($options as $o)
 			{
@@ -98,7 +105,7 @@ function show_form_field($field)
 				$o1 = $tp->toHTML($o, false, 'TITLE');
 			  $o1 = $tp->replaceConstants($o1);
 			  $o = $tp->toText($o, false, 'TITLE');
-				$ch = ($_res[$fn] == $o) ? 1 : 0;
+				$ch = ($answer == $o) ? 1 : 0;
 				if(deftrue('BOOTSTRAP')) { $ret .='<label>';	}   
 			  //	$ret .= e107::getForm()->radio("results[".$fn."]", $o, $ch)."&nbsp;".$o1."<br />";
         $ret .= e107::getForm()->radio("results[".$fn."]", $o, $ch)  ;
@@ -109,23 +116,22 @@ function show_form_field($field)
 			break;  
 
 		case 5:  //dropdown
-			$options = explode("~", $field['field_choices']); 
+			$options = explode("~", $choices); 
 			$o = array();
 			$o[0] = "---";
 			foreach($options as $x)
 			{
-				$o = $tp->simpleParse($o, $translated_strings);
-				$o[] = trim($x);
+				$o[] = trim((string) $tp->simpleParse($x, $translated_strings));
 			}
-			$ret .= $frm->form_select("results[".$fn."]", $o, $_res[$fn]);
+			$ret .= $frm->form_select("results[".$fn."]", $o, $answer);
 			break;
 
 		case 6:  //separator
-			$options = explode("~", $field['field_choices']);
+			$options = explode("~", $choices);
 			if($options[0] == "menu")
 			{
 				$oldstyle = $style;
-				if($options[1] != ""){ $style = $options[1]; }
+				if(!empty($options[1])){ $style = $options[1]; }
 				ob_end_flush();
 				ob_start();
 				$ns->tablerender($tp->toHTML($field['field_text']), "");
@@ -152,10 +158,7 @@ function show_form_field($field)
 					$calfmt = "mm/dd/y";
 					$calmsg = "mm/dd/yyyy";
 			}
-			if($_res[$fn])
-			{
-				$xdate = $_res[$fn];
-			}
+			$xdate = htmlspecialchars($answer, ENT_QUOTES | ENT_SUBSTITUTE, "UTF-8");
 			$ret .= "
 			<input class='tbox' type='text' name='results[".$fn."]' id='date_".$fn."' value='".$xdate."' />
 			<input class='tbox' type='button' name='reset' value=' ... ' id='trigger_".$fn."' /> ".$calmsg."
@@ -171,32 +174,33 @@ function show_form_field($field)
 			break;
 
 		case 8:  //name
+			list($size, $maxlength) = array_pad(explode("~", $choices, 2), 2, 0);
 			if($survey_class)
 			{
 				$ret .= $frm->form_hidden("results[".$fn."]", USERNAME).USERNAME;
 			}
 			else
 			{
-				$ret .= $frm->form_text("results[".$fn."]", $size, $_res[$fn], $maxlength);
+				$ret .= $frm->form_text("results[".$fn."]", $size, $answer, $maxlength);
 			}
 			break;
 
 		case 10:  //email
-			list($size, $maxlength) = explode("~", $field['field_choices']);
-			$ret .= $frm->form_text("results[".$fn."]", $size, $_res[$fn], $maxlength);
+			list($size, $maxlength) = array_pad(explode("~", $choices, 2), 2, 0);
+			$ret .= $frm->form_text("results[".$fn."]", $size, $answer, $maxlength);
 			break;
 
 		case 11:  // number
 
 		case 12:	 //emailto
-			list($size, $maxlength) = explode("~", $field['field_choices']);
-			$ret .= $frm->form_text("results[".$fn."]", $size, $_res[$fn], $maxlength);
+			list($size, $maxlength) = array_pad(explode("~", $choices, 2), 2, 0);
+			$ret .= $frm->form_text("results[".$fn."]", $size, $answer, $maxlength);
 			break;
 			
 		case 14:	 //raty
-      $options = explode("~", $field['field_choices']); 
-      $key = array_search ($_res[$fn] + 1, $options);			
-			$key = $key + 1; // double check, raty starts with 1, not zero			       
+      $options = explode("~", $choices); 
+      $key = array_search($answer, $options, true);			
+			$key = $key === false ? 0 : $key + 1; // double check, raty starts with 1, not zero			       
 		  $result = "results[".$fn."]";
 			$hint =    $field['field_choices'];
 			$id = $fn;
