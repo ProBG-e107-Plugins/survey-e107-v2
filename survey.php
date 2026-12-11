@@ -19,6 +19,7 @@ require_once(e_PLUGIN."survey/survey.inc.php");
 e107::plugLan('survey', e_LANGUAGE.'_front');
 
 global $survey_fields, $translated_strings;
+$_res = $tell_required = $error_text = array();
 
 $translated_strings= array(
 'LAN_SUR_NAME_01' => LAN_SUR_NAME_01,
@@ -153,6 +154,7 @@ function getfield($f){
 }
 
 function parse_survey_message($message){
+	$ret = '';
 	$tmp = explode("\n", $message);
 	for($c=0; $c < count($tmp); $c++){ 
 		if(preg_match("/\{(.*?)=(.*?)\}/", $tmp[$c],$m)){
@@ -205,6 +207,9 @@ function isImage($url)
 function show_survey($snum)
 {
 	global $sql, $ns, $tell_required, $_res, $fdata, $survey_class, $tp, $translated_strings;
+	$ret = '';
+	$title = '';
+	$dispreqmes = false;
 	$snum = intval($snum);
 	$sql -> db_Select("survey","*","survey_id='{$snum}' ");
 	$template   = e107::getTemplate('survey');
@@ -272,7 +277,7 @@ function show_survey($snum)
 			}
 		}
      
-		$fdata = unserialize($row['survey_parms']);
+		$fdata = survey_legacy_array($row['survey_parms'] ?? null);
   
 		if (deftrue('BOOTSTRAP'))
 		{
@@ -516,23 +521,29 @@ function show_survey($snum)
 	$ns->tablerender($title, $ret, 'survey');
 }
 
-if($_POST['submit']){
+if(!empty($_POST['submit'])){
 	$cnv = new convert;
 	$mailto_addresses = "";
 	$submit_time = time();
 	$mailtext = LAN_SUR42.": ".$cnv -> convert_date($submit_time,"long")."\n\n";
 
 
-	$sql -> select("survey","*","survey_id=".intval($_POST['survey_id']));
+	$sid = is_scalar($_POST['survey_id'] ?? null) ? (int) $_POST['survey_id'] : 0;
+	$sql -> select("survey","*","survey_id=".$sid);
 	if($row = $sql -> fetch()){
 		extract($row);
+	} else {
+		http_response_code(404);
+		require_once(FOOTERF);
+		exit;
 	}
 	  
   // add survey URL to email for automatic parsing received emails */
   $mailtext .= "URL: ".e_SELF."\n";  
   $mailtext .= "Query: ".e_QUERY."\n";  
-  $mailtext .= "Prvé zobrazenie: ".$_POST['survey_time']."\n";  
-  $trvanie = time() - $_POST['survey_time']   ; 
+  $surveyTime = is_scalar($_POST['survey_time'] ?? null) ? (int) $_POST['survey_time'] : $submit_time;
+  $mailtext .= "Prvé zobrazenie: ".$surveyTime."\n";  
+  $trvanie = time() - $surveyTime   ; 
   $mailtext .= "Trvanie: ".$trvanie."\n";  
   // put this in email only if it's set to use
   if($row['survey_neededpar']) {
@@ -561,14 +572,19 @@ if($_POST['submit']){
 	}
 
     
-	$parms=unserialize($survey_parms);
+	$parms=survey_legacy_array($survey_parms ?? null);
+	if (!$parms) {
+		http_response_code(400);
+		require_once(FOOTERF);
+		exit;
+	}
+	$postedResults = is_array($_POST['results'] ?? null) ? $_POST['results'] : array();
 	$reshow = 0;
 	$mailtext .="[S]\n";
 	foreach($parms as $parm)
 	{
 		$fn = $parm['field_number'];
-		$v = $_POST['results'][$fn];
-		$fvalue[$f]=$v;
+		$v = survey_answer_value($postedResults[$fn] ?? null, (int) $parm['field_type'] === 3);
 
 		// CHECK FOR EMPTY REQUIRED FIELDS		
 		if($parm['field_req'])
@@ -590,7 +606,7 @@ if($_POST['submit']){
 					}
 					break;
 				case 3:  //checkbox
-					if(!count($_POST['results'][$fn]))
+					if(!$v)
 					{
 						$tell_required[$fn]=1;
 						$reshow=1;
@@ -598,21 +614,21 @@ if($_POST['submit']){
 					break;
 				case 4:	//radio
         case 13:	//inline-radio
-					if(!$_POST['results'][$fn])
+					if($v === '')
 					{
 						$tell_required[$fn] = 1; 
 						$reshow=1;
 					}
 					break;
   			case 14:  //raty
-					if(!$_POST['results'][$fn])
+					if($v === '')
 					{
 						$tell_required[$fn] = 1; 
 						$reshow=1;
 					}
 					break;
 				case 5:  //dropdown
-					if($v == "---")
+					if($v === "" || $v === "---")
 					{
 						$tell_required[$fn] = 1;
 						$reshow=1;
@@ -663,7 +679,9 @@ if($_POST['submit']){
 		{
 		   // $v ID value
 		   $options = explode("~", $parm['field_choices']);
-		   $v = $options[$v - 1 ]; 
+		   $index = ctype_digit($v) ? (int) $v - 1 : -1;
+		   $v = $options[$index] ?? '';
+		   if ($v === '' && !empty($parm['field_req'])) { $tell_required[$fn] = 1; $reshow = 1; } 
 		   $_res[$fn] = $tp->toDB($v);
 		}		
 		

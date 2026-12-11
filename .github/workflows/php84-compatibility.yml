@@ -1,0 +1,29 @@
+name: PHP 8.4 compatibility
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  php84:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: PHP 8.4 compile diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          failures=0
+          while IFS= read -r -d '' file; do
+            result="$(php -d error_reporting=32767 -d display_errors=1 -d log_errors=0 -l "$file" 2>&1)" || { printf '%s\\n' "$result"; failures=1; continue; }
+            if grep -Eiq '^(PHP )?(Deprecated|Warning|Fatal error|Parse error):' <<< "$result"; then
+              printf '%s\\n' "$result"; failures=1
+            fi
+          done < <(find . -type f -name '*.php' -not -path './.git/*' -print0)
+          exit "$failures"
+      - name: Legacy input regression
+        run: php tests/php84_input_test.php
+      - name: Validate manifest
+        run: php -r 'if (!simplexml_load_file("plugin.xml")) exit(1);'
